@@ -443,8 +443,7 @@
           <div class="sec-num">2</div>
         </div>
         <div class="card-body">
-          <p>We profile each linear group with <strong>TAQ-KL-Lite</strong>: inject simulated quantization noise at the group's output and measure KL divergence against the BF16 baseline at INT2/INT4/INT8. For each group we then score a <em>hypothetical INT4→INT8 promotion</em> by <code style="font-family:'IBM Plex Mono',monospace">sensitivity benefit / size increase</code> (i.e. <code style="font-family:'IBM Plex Mono',monospace">benefit / (4 × param_count)</code> — value per bit of promotion cost), then rank by this score and build an <strong>exact-budget policy frontier</strong>:</p>
-          <p style="font-size:18px; color:var(--muted); margin-top:8px; line-height:1.45">Ranking collapses a <strong>permutation problem</strong> (which order to promote in) into a <strong>combination problem</strong> (which top-<em>k</em> of the ranked list to promote).</p>
+          <p>We profile each linear group with <strong>TAQ-KL-Lite</strong>: inject simulated quantization noise at the group's output and measure KL divergence against the BF16 baseline at INT2/INT4/INT8. For each group we score a <em>hypothetical INT4→INT8 promotion</em> by <code style="font-family:'IBM Plex Mono',monospace">sensitivity benefit / size increase</code> (i.e. <code style="font-family:'IBM Plex Mono',monospace">benefit / (4 × param_count)</code> — value per bit of promotion cost). Ranking by this score collapses a <strong>permutation problem</strong> (which order to promote in) into a <strong>combination problem</strong> (which top-<em>k</em> of the ranked list to promote), and gives us an <strong>exact-budget policy frontier</strong>:</p>
           <ul style="margin:12px 0 0 0">
             <li><strong>High-sensitivity groups</strong> → promoted to <span class="chip chip-int8">INT8</span></li>
             <li><strong>Low-value large groups</strong> → demoted to <span class="chip chip-int2">INT2</span> to pay for the INT8 cost</li>
@@ -500,8 +499,12 @@
           <div class="sec-num">3</div>
         </div>
         <div class="card-body">
-          <p style="font-size:20px">Crossover between two valid budget policies often produces an <strong>over-budget child</strong>. A repair step then rewrites so many assignments that the child no longer inherits parent structure — eliminating crossover's core advantage.</p>
-          <p style="font-size:18px; color:var(--muted); margin-top:10px"><em>EA is not universally ineffective — it was unreliable under strict exact-budget constraints and limited compute in our setting.</em></p>
+          <p style="font-size:20px">We initially looked at <strong>evolutionary search</strong> — bit allocation under a budget is a search in a discrete combinatorial space, the canonical setting for EAs. Two issues broke it:</p>
+          <ul style="margin-top:8px; font-size:19px">
+            <li><strong>Budget violations break inheritance.</strong> Crossover and single-group mutations both routinely produce over-budget children. The repair step rewrites so many assignments that the child no longer inherits parent structure — eliminating EA's core advantage.</li>
+            <li><strong>Cost per evaluation is high.</strong> Each candidate is a real PTQ artifact + benchmark run; EA-scale populations aren't affordable here.</li>
+          </ul>
+          <p style="font-size:18px; color:var(--muted); margin-top:10px"><em>A ranking-based greedy frontier sidesteps both — collapsing the combinatorial space into a 1D coarse-to-fine sweep with predictable cost.</em></p>
         </div>
       </div>
 
@@ -636,13 +639,25 @@
               </div>
             </div>
             <div style="background:#F4F2EF; border-radius:6px; padding:14px 16px">
-              <div style="font-size:19px; font-weight:700; color:var(--muted); margin-bottom:8px; text-transform:uppercase; letter-spacing:0.06em">Grouping</div>
-              <div style="font-size:22px; font-weight:500">Linear components within transformer blocks</div>
+              <div style="font-size:19px; font-weight:700; color:var(--muted); margin-bottom:8px; text-transform:uppercase; letter-spacing:0.06em">Allocation Granularity</div>
+              <div style="font-size:20px; font-weight:500; line-height:1.35">One bit-width per <strong>linear component</strong> within each transformer block</div>
+              <div style="font-size:15px; color:var(--muted); margin-top:4px">e.g. q/k/v/o, gate/up/down — ~290 quantizable components for Qwen3.5-9B</div>
             </div>
             <div style="background:#F4F2EF; border-radius:6px; padding:14px 16px">
               <div style="font-size:19px; font-weight:700; color:var(--muted); margin-bottom:8px; text-transform:uppercase; letter-spacing:0.06em">Budget</div>
               <div style="font-size:22px; font-weight:500">Raw weight footprint = uniform INT4</div>
             </div>
+          </div>
+          <div style="background:#F4F2EF; border-radius:6px; padding:12px 16px; margin-top:14px">
+            <div style="font-size:19px; font-weight:700; color:var(--muted); margin-bottom:6px; text-transform:uppercase; letter-spacing:0.06em">Baselines</div>
+            <div style="font-size:17px; line-height:1.5">
+              <div><strong>BF16</strong> — unquantized reference</div>
+              <div><strong>Uniform INT4</strong> — every linear group at INT4 via <code style="font-family:'IBM Plex Mono',monospace">llmcompressor.oneshot</code> (RTN, W4A16, group-size 128, symmetric)</div>
+              <div style="margin-top:3px; color:var(--muted); font-size:15px">Mixed (TA-MPQ) is built with the same quantization backend, so INT4-vs-Mixed comparisons isolate the allocation policy.</div>
+            </div>
+          </div>
+          <div style="background:#FFF0F3; border-left:3px solid var(--red); border-radius:0 6px 6px 0; padding:10px 14px; margin-top:10px; font-size:16px; line-height:1.45">
+            <strong>Why no GPTQ / AWQ?</strong> Layering weight-refinement on top of RTN would perturb the per-group sensitivity signal that drives allocation, confounding the variable we want to measure. We isolate <em>bit allocation</em> here and leave the combination for future work.
           </div>
           <div style="margin-top:16px">
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px">
@@ -689,9 +704,6 @@
             <div style="background:#FFF0F3; border-left:3px solid var(--red); border-radius:0 6px 6px 0; padding:10px 14px; margin-top:10px; font-size:16px; line-height:1.45">
               <strong>Cross-benchmark transfer:</strong> the code policy was searched <em>only</em> on MMLU-coding, then evaluated on HumanEval, HumanEval+, and BigCodeBench-Hard — testing whether coding skill preserved by one search transfers across coding benchmarks.
             </div>
-          </div>
-          <div class="callout" style="margin-top:16px">
-            <p><strong>Evaluation note:</strong> We use <code style="font-family:'IBM Plex Mono',monospace; font-size:21px">llmcompressor.oneshot</code> rather than an optimized INT4 serving stack — so <strong>token usage and accuracy</strong> are more trustworthy comparison points than raw latency.</p>
           </div>
         </div>
       </div>
@@ -892,19 +904,14 @@
           <div class="sec-num">6</div>
         </div>
         <div class="card-body">
-          <p style="font-size:19px; font-weight:700; color:var(--red); text-transform:uppercase; letter-spacing:0.06em; margin-bottom:10px">What We Claim</p>
-          <ul style="margin-bottom:18px">
-            <li>Beats uniform INT4 on HumanEval, BigCodeBench-Hard, and MATH-500</li>
-            <li>Does <strong>not</strong> consistently beat INT8</li>
-            <li>Current evidence supports <strong>workload-family-aware</strong> policies — not a single universal policy</li>
-          </ul>
           <p style="font-size:19px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em; margin-bottom:10px">Current Limitations</p>
           <ul style="margin-bottom:18px">
             <li>Benchmark sizes are modest; small differences should be interpreted carefully</li>
-            <li>Latency is reported for completeness — current comparisons are influenced by the serving backend; token usage and accuracy are more reliable indicators at this stage</li>
+            <li>We use <code style="font-family:'IBM Plex Mono',monospace">llmcompressor.oneshot</code> rather than an optimized INT4 serving stack — so <strong>token usage and accuracy</strong> are more trustworthy comparison points than raw latency</li>
           </ul>
-          <p style="font-size:19px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em; margin-bottom:10px">Next Steps</p>
+          <p style="font-size:19px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em; margin-bottom:10px">Potential Future Work</p>
           <ul>
+            <li>Combine TA-MPQ allocation with <strong>GPTQ / AWQ</strong> weight refinement — test whether allocation gains stack with sensitivity tuning</li>
             <li>Larger model families and longer experiments</li>
             <li>Layer-level vs. component-level granularity comparison</li>
             <li>Optimize directly for token usage, not only accuracy</li>
